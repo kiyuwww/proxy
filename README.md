@@ -1,103 +1,49 @@
-# 🚀 High-Performance C++ Proxy Server
+# Scramjet Server
 
-A robust, high-performance proxy server built in modern C++, featuring WISP protocol support, built-in DNS caching, network policy controls, and an integrated web dashboard.
+Сервер на C++17 отдаёт интерфейс и браузерные модули, хранит учётные записи в PostgreSQL и передаёт TCP через Wisp v1 по адресу `/wisp/`. За открытие страниц в браузере отвечают Scramjet, BareMux и libcurl. UDP не поддерживается.
 
-[![C++](https://img.shields.io/badge/C++-17%2F20-blue.svg)](https://isocpp.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/License-Check_Repo-green.svg)](LICENSE)
+## Запуск
 
----
+Для сборки Docker нужны доступ к реестру образов, npm и GitHub. Браузерные библиотеки загружаются скриптом `scripts/fetch-assets.sh` на этапе сборки. Образ не содержит базу данных.
 
-## ✨ Key Features
+Для локальной разработки с уже доступным из контейнера PostgreSQL задайте `DATABASE_URL` в окружении и выполните из корня проекта
 
-* **High-Performance C++ Core**: Powered by a custom multi-threaded HTTP server architecture designed for speed and low latency.
-* **WISP Protocol Support**: Implements advanced WISP session management for efficient web proxy tunneling.
-* **Smart Routing & Caching**: Includes built-in DNS caching and flexible network policy enforcement.
-* **Authentication & Storage**: Secure user management modules integrated with a reliable database layer.
-* **Modern Web Frontend**: Shipped with a clean static web interface, service worker support (`sw.js`), and built-in search capabilities.
-* **Cloud & Container Ready**: Easily deployable via Docker and Render configuration (`render.yaml`).
-* **Comprehensive Test Suite**: Includes automated Node.js test scripts for throughput benchmarking, robustness, and smoke testing.
-
----
-
-## 📁 Project Structure
-
-```text
-proxy-main/
-├── CMakeLists.txt        # C++ build configuration
-├── Dockerfile            # Container image definition
-├── render.yaml           # Render cloud deployment config
-├── src/                  # Core C++ backend source code
-│   ├── main.cpp          # Application entry point
-│   ├── http_server.*     # HTTP server implementation
-│   ├── wisp_session.*    # WISP protocol handler
-│   ├── db.*              # Database layer operations
-│   ├── auth.*            # Authentication module
-│   ├── net_policy.*      # Network rules and policies
-│   └── dns_cache.hpp     # Fast DNS caching mechanism
-├── public/               # Web frontend assets (HTML, CSS, JS)
-├── tests/                # Node.js testing suites (throughput, robustness)
-└── scripts/              # Helper shell scripts (e.g., asset fetching)
+```powershell
+docker build -t scramjet-server .
+docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e COOKIE_SECURE=0 scramjet-server
 ```
 
----
+Откройте `http://127.0.0.1:8080/`. При первом подключении сервер создаёт таблицы и индексы. У пользователя базы должны быть права на их создание и изменение. Проверка `/healthz` сообщает о работе HTTP-сервера. Готовность PostgreSQL отдельно отражается в журнале строкой `database ready`.
 
-## 🛠️ Tech Stack
+Для публичного запуска используйте HTTPS, поддержку WebSocket и браузер с Service Worker и Shared Worker. В Render укажите `DATABASE_URL` в настройках окружения. Для существующего сервиса проверьте значения `COOKIE_SECURE=1` и `TRUST_PROXY=1`. При развёртывании через другой обратный прокси включайте `TRUST_PROXY`, только если прямой доступ к серверу закрыт и прокси корректно задаёт `Host`, `X-Forwarded-Proto` и первый адрес в `X-Forwarded-For`. Сервер учитывает схему при проверке Origin. Путь WebSocket должен приходить на сервер как `/wisp/`.
 
-* **Backend**: C++ (CMake, Custom HTTP Server, WISP Protocol)
-* **Frontend**: HTML5, CSS3, Modern JavaScript (Service Workers)
-* **Testing**: Node.js (`.mjs` asynchronous test scripts)
-* **DevOps**: Docker, Render
+## Настройки
 
----
+Переменные окружения имеют приоритет над локальным файлом `.env`. Неверные численные значения, булевы флаги и регулярные выражения останавливают запуск с сообщением о параметре. Булевы значения задаются как `0` или `1`, также принимаются `false/true`, `no/yes` и `off/on`.
 
-## 🚀 Getting Started
+| Параметр | По умолчанию | Назначение |
+|---|---:|---|
+| `HOST`, `PORT` | `0.0.0.0`, `8080` | Адрес и порт HTTP |
+| `COOKIE_SECURE`, `TRUST_PROXY` | `1`, `0` | Защищённые cookie и доверие к заголовкам прокси |
+| `SESSION_DAYS` | 30 | Срок жизни записи сессии и cookie |
+| `MAX_USERS`, `REGISTER_PER_IP_PER_HOUR` | 2000, 10 | Лимит аккаунтов и регистраций с одного IP за час |
+| `MAX_HTTP_CONNECTIONS` | 256 | Параллельные HTTP-подключения до перехода на WebSocket |
+| `MAX_SESSIONS` | 64 | WebSocket, включая незавершённые рукопожатия |
+| `MAX_STREAMS`, `MAX_TOTAL_STREAMS` | 128, 512 | TCP-потоки на один WebSocket и на весь процесс |
+| `DNS_TTL_SEC` | 120 | Срок хранения успешных ответов DNS в секундах. Значение 0 отключает кэш |
+| `CONNECT_TIMEOUT_SEC`, `STREAM_IDLE_TIMEOUT_SEC` | 10, 300 | Время на DNS и подключение, затем допустимый простой. Проверка с интервалом до 3 секунд |
+| `ALLOW_LOOPBACK_IPS`, `ALLOW_PRIVATE_IPS` | `0`, `0` | Оставьте выключенными на публичном сервере |
 
-### Prerequisites
-* CMake (version 3.10 or higher)
-* A modern C++ compiler supporting C++17/20
-* Node.js (optional, required only for running performance/robustness tests)
+Параметры `BLOCKED_PORTS` и `HOSTNAME_BLACKLIST` заменяют соответствующие списки из `src/config.hpp`. Элементы разделяются запятыми. Списки разрешений и ограничений на адреса применяются и к результатам из DNS-кэша.
 
-### Building from Source
+## Проверки и замеры
 
-```bash
-# Clone the repository
-git clone https://github.com/your-username/proxy-main.git
-cd proxy-main
+Для Windows с PowerShell 7 и Docker Desktop в режиме Linux-контейнеров
 
-# Create build directory and compile
-mkdir build && cd build
-cmake ..
-make
-
-# Run the server
-./proxy_server
+```powershell
+pwsh -NoProfile -File .\tests\run.ps1 -Rounds 3
 ```
 
-### Running Tests
+Сценарий собирает проект, создаёт внутреннюю сеть, временный PostgreSQL в памяти и два экземпляра сервера. Тесты не используют рабочую БД, внешние сайты или открытые порты хоста. После завершения удаляются тестовые контейнеры и сеть. Сценарий принимает `-SkipBrowser` и `-ServerImage <тег>`. Параметр `-Rounds` повторяет замеры статики, передачи данных и загрузки с 64 адресов при лимите 0,1 ядра.
 
-```bash
-cd tests
-node wisp_smoke.mjs
-node throughput.mjs
-```
-
----
-
-## 🐳 Docker Deployment
-
-You can build and run the proxy container locally using Docker:
-
-```bash
-# Build the Docker image
-docker build -t proxy-server .
-
-# Run the container
-docker run -p 8080:8080 proxy-server
-```
-
----
-
-## 📜 License
-
-This project is licensed under the terms found in the [LICENSE](LICENSE) file.
+Результаты, описание нагрузки и ограничения приведены в [отчёте о производительности](PERFORMANCE.md).
